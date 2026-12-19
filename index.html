@@ -402,6 +402,8 @@ function buildWorld(m) {
 }
 
 // ================= Fog of War (rund, pro Karte eine Textur) =================
+const FOG_Y = 50; // Höhe der Fog-Ebene (über den Baumkronen)
+
 function buildFog(m) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = FOG_RES;
@@ -417,7 +419,7 @@ function buildFog(m) {
     new THREE.PlaneGeometry(MAP_W, MAP_W).rotateX(-Math.PI / 2),
     fogMat
   );
-  plane.position.set(m.mi * MAP_W, 50, m.mj * MAP_W);
+  plane.position.set(m.mi * MAP_W, FOG_Y, m.mj * MAP_W);
   scene.add(plane);
   m.fog = { canvas, ctx, tex, plane };
 }
@@ -426,23 +428,31 @@ function buildFog(m) {
 function revealFog(m) {
   const f = m.fog;
   if (!f) return;
-  const lx = player.position.x - m.mi * MAP_W;
-  const lz = player.position.z - m.mj * MAP_W;
+  // Figur-Position auf die Fog-Ebene (y = FOG_Y) projizieren, damit der
+  // sichtbare Kreis exakt um die Figur liegt (keine Parallaxen-Verschiebung)
+  const dirY = -camera.position.y; // Richtung Kamera -> Figur (y=0)
+  const t = (FOG_Y - camera.position.y) / dirY;
+  const fx = camera.position.x + (player.position.x - camera.position.x) * t;
+  const fz = camera.position.z + (player.position.z - camera.position.z) * t;
+  const lx = fx - m.mi * MAP_W;
+  const lz = fz - m.mj * MAP_W;
   // nur neu zeichnen, wenn sich die Figur relevant bewegt hat
   if (f.lastX !== undefined && Math.hypot(lx - f.lastX, lz - f.lastZ) < 3) return;
   f.lastX = lx; f.lastZ = lz;
-  const px = lx / MAP_W * FOG_RES;
-  const pz = lz / MAP_W * FOG_RES;
+  // Canvas-Koordinaten: (0,0) = nordwestliche Kartenecke  [BUGFIX: +HALF-Offset]
+  const px = (lx + HALF) / MAP_W * FOG_RES;
+  const pz = (lz + HALF) / MAP_W * FOG_RES;
   const r = FOG_REVEAL / MAP_W * FOG_RES;
   const g = f.ctx;
   g.globalCompositeOperation = 'destination-out';
-  const grad = g.createRadialGradient(px, pz, r * 0.55, px, pz, r);
+  const grad = g.createRadialGradient(px, pz, r * 0.45, px, pz, r);
   grad.addColorStop(0, 'rgba(0,0,0,1)');
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = grad;
   g.beginPath();
   g.arc(px, pz, r, 0, TAU);
   g.fill();
+  g.globalCompositeOperation = 'source-over';
   f.tex.needsUpdate = true;
 }
 
