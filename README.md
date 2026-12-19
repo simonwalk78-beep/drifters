@@ -22,6 +22,6 @@ Falls das Repo auf GitHub Pages aktiviert ist, ist das Spiel direkt unter
 - Spielfigur als 2D-Sprite von oben (GTA-1-Stil), 20 Einheiten breit, dreht sich in Laufrichtung
 - **Fog of War**: die Karte wird erst im Umkreis von ~100 Einheiten um die Figur aufgedeckt – erkundete Bereiche bleiben sichtbar
 - Prozedural generierte Welt: Wald (Bäume), Büsche, Felsen
-- Geschwungener Fluss mit genau 2 Holzbrücken als einzige Querungen
+- Geschwungener Fluss mit 2 Querungen: 1 Holzbrücke und 1 begehbare Untiefe (Trittsteine, dort halbes Tempo)
 - A*-Wegfindung (8 Richtungen, feines 5-Einheiten-Gitter) mit Pfadglättung; Kollision mit Bäumen, Felsen und Wasser
 - Endlose Kartenkette: jeder Randübergang erzeugt ein neues Gebiet

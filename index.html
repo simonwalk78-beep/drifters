@@ -42,6 +42,8 @@ const SPEED = 75;          // Laufgeschwindigkeit (Einheiten/s) – 50 % langsam
 const JUMP_DIST = 80;      // Sprungweite ≈ 4× Körperlänge (20)
 const JUMP_DUR = 0.5;      // Sprungdauer in Sekunden
 const JUMP_HEIGHT = 26;    // Sprunghöhe
+const SHALLOW_W = 30;      // halbe Breite der Untiefe (begehbare Flussstelle)
+const WATER_SPEED_MULT = 0.5; // Tempo-Malus im Wasser (–50 %)
 const PR = 7;              // Kollisionsradius der Figur
 
 // ================= Grundgerüst =================
@@ -95,6 +97,8 @@ let level = 0;
 let walk = new Uint8Array(GRID * GRID);       // 1 = begehbar
 let waterGrid = new Uint8Array(GRID * GRID);  // 1 = offenes Wasser (nicht überspringbar)
 let bridges = [];
+let shallow = 0;                              // x-Position der Untiefe
+let shallowGrid = new Uint8Array(GRID * GRID); // 1 = Untiefe (begehbares Wasser)
 let riverCY = x => 0, riverHW = x => 30;
 let worldGroup = null;
 let waterMat = null;
@@ -153,8 +157,15 @@ function genMap(newLevel) {
     }
   }
 
-  // --- Zwei Brücken (einzige Querungen) ---
-  bridges = [-(140 + rnd() * 160), 140 + rnd() * 160];
+  // --- Querungen: 1 Brücke + 1 Untiefe ---
+  shallowGrid = new Uint8Array(GRID * GRID);
+  if (rnd() < 0.5) {
+    bridges = [-(140 + rnd() * 160)];
+    shallow = 140 + rnd() * 160;
+  } else {
+    bridges = [140 + rnd() * 160];
+    shallow = -(140 + rnd() * 160);
+  }
   const BW = 16; // halbe Breite der Brücke
   for (const bx of bridges) {
     for (let gx = 0; gx < GRID; gx++) {
@@ -163,7 +174,22 @@ function genMap(newLevel) {
       const c = riverCY(wx), h = riverHW(wx);
       for (let gy = 0; gy < GRID; gy++) {
         const wz = gy * CELL - HALF + CELL / 2;
-        if (Math.abs(wz - c) < h + 26) walk[key(gx, gy)] = 1;
+        if (Math.abs(wz - c) < h + 26) { walk[key(gx, gy)] = 1; waterGrid[key(gx, gy)] = 0; }
+      }
+    }
+  }
+  // Untiefe: begehbar, bleibt aber Wasser (dort halbes Tempo)
+  for (let gx = 0; gx < GRID; gx++) {
+    const wx = gx * CELL - HALF + CELL / 2;
+    if (Math.abs(wx - shallow) > SHALLOW_W) continue;
+    const c = riverCY(wx), h = riverHW(wx);
+    for (let gy = 0; gy < GRID; gy++) {
+      const wz = gy * CELL - HALF + CELL / 2;
+      if (Math.abs(wz - c) < h) {
+        const i = key(gx, gy);
+        walk[i] = 1;
+        waterGrid[i] = 1;
+        shallowGrid[i] = 1;
       }
     }
   }
@@ -280,7 +306,7 @@ function buildWorld(BW) {
   // Fluss
   worldGroup.add(buildWater());
 
-  // Brücken (Dielen)
+  // Brücke (Dielen)
   const plankMat = new THREE.MeshLambertMaterial({ color: 0x8a6237 });
   for (const bx of bridges) {
     const c = riverCY(bx), h = riverHW(bx);
@@ -291,9 +317,31 @@ function buildWorld(BW) {
     }
   }
 
+  // Untiefe: helles Flachwasser + Trittsteine
+  const shallowMat = new THREE.MeshLambertMaterial({
+    color: 0x8fc4de, transparent: true, opacity: 0.85, side: THREE.DoubleSide
+  });
+  for (let x = shallow - SHALLOW_W; x <= shallow + SHALLOW_W; x += 5) {
+    const c = riverCY(x), h = riverHW(x);
+    const patch = new THREE.Mesh(new THREE.PlaneGeometry(5.5, h * 2 + 10).rotateX(-Math.PI / 2), shallowMat);
+    patch.position.set(x, 0.45, c);
+    worldGroup.add(patch);
+  }
+  const stoneMat = new THREE.MeshLambertMaterial({ color: 0xb5b0a4 });
+  {
+    const c = riverCY(shallow), h = riverHW(shallow);
+    for (let z = c - h - 8; z <= c + h + 8; z += 9) {
+      const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(2.6 + Math.random()), stoneMat);
+      stone.scale.y = 0.45;
+      stone.position.set(shallow + (Math.random() * 8 - 4), 0.7, z);
+      stone.rotation.y = Math.random() * Math.PI;
+      worldGroup.add(stone);
+    }
+  }
+
   // Objekte verteilen (Bäume, Büsche, Felsen)
   const placed = [];
-  const nearBridge = x => bridges.some(b => Math.abs(x - b) < BW + 24);
+  const nearBridge = x => bridges.some(b => Math.abs(x - b) < BW + 24) || Math.abs(x - shallow) < SHALLOW_W + 24;
   function okSpot(x, z, r) {
     const [gx, gy] = cellOf(x, z);
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
@@ -536,7 +584,8 @@ function findPath(x0, z0, x1, z1) {
       if (dx && dy && (!isWalk(cx + dx, cy) || !isWalk(cx, cy + dy))) continue;
       const ni = key(nx, ny);
       if (closed[ni]) continue;
-      const ng = g[cur] + cost * CELL;
+      // Untiefe nur nehmen, wenn es keinen sinnvollen Umweg gibt
+      const ng = g[cur] + cost * CELL * (shallowGrid[ni] ? 3 : 1);
       if (ng < g[ni]) {
         g[ni] = ng;
         came[ni] = cur;
@@ -610,6 +659,11 @@ function tryMove(mx, mz) {
   if (canStand(p.x, p.z + mz)) p.z += mz;
 }
 
+function inShallow() {
+  const [gx, gy] = cellOf(player.position.x, player.position.z);
+  return inGrid(gx, gy) && shallowGrid[key(gx, gy)] === 1;
+}
+
 let transitioning = false;
 function checkEdge() {
   if (transitioning) return;
@@ -662,6 +716,8 @@ const clock = new THREE.Clock();
 const camGoal = new THREE.Vector3();
 
 function update(dt) {
+  // Im Wasser (Untiefe) nur halbes Tempo
+  const sp = inShallow() ? SPEED * WATER_SPEED_MULT : SPEED;
   let moved = false;
   let dx = 0, dz = 0;
   if (keys.KeyW) dz -= 1;
@@ -691,7 +747,7 @@ function update(dt) {
     marker.visible = false;
     const l = Math.hypot(dx, dz);
     dx /= l; dz /= l;
-    tryMove(dx * SPEED * dt, dz * SPEED * dt);
+    tryMove(dx * sp * dt, dz * sp * dt);
     heading = Math.atan2(-dx, -dz);
     moved = true;
   } else if (path && path.length) {
@@ -702,7 +758,7 @@ function update(dt) {
     if (d < 6) {
       path.shift();
     } else {
-      const step = Math.min(SPEED * dt, d);
+      const step = Math.min(sp * dt, d);
       tryMove(ddx / d * step, ddz / d * step);
       heading = Math.atan2(-ddx / d, -ddz / d);
       moved = true;
