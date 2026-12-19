@@ -14,6 +14,7 @@ Falls das Repo auf GitHub Pages aktiviert ist, ist das Spiel direkt unter
 - **Klick** auf die Karte: Figur läuft dorthin (Wegfindung um Hindernisse)
 - **WASD**: Figur direkt steuern
 - **Leertaste halten + sich bewegen**: einmaliger Sprung (pro Halten nur 1×; offenes Wasser kann nicht übersprungen werden)
+- **Runder Sichtbereich (~200 Einheiten, verdoppelt)**: aufgedeckte Bereiche bleiben sichtbar
 - **Sichtbereich an den Kartenrand bringen**: die angrenzende Karte lädt automatisch und blendet in 1 Sekunde ein
 
 ## Features

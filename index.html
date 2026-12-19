@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Drifters – Top-Down 3D</title>
+<meta http-equiv="cache-control" content="no-store">
 <style>
   html, body { margin:0; height:100%; overflow:hidden; background:#111; font-family: system-ui, sans-serif; }
   canvas { display:block; }
@@ -27,6 +28,34 @@
 <div id="hint">Klick: dorthin gehen &nbsp;·&nbsp; WASD: laufen &nbsp;·&nbsp; Leertaste halten + laufen: Sprung (1×) &nbsp;·&nbsp; Sichtbereich berührt den Rand: neue Karte blendet ein</div>
 <div id="toast"></div>
 
+<script>
+// Sichtbare Fehleranzeige: falls im Browser etwas schiefläuft,
+// sieht man den Grund direkt im Spiel (statt eines schwarzen Bildschirms)
+(function () {
+  function show(msg) {
+    var b = document.getElementById('errbox');
+    if (!b) {
+      b = document.createElement('div');
+      b.id = 'errbox';
+      b.style.cssText = 'position:fixed;bottom:40px;left:14px;right:14px;background:#7a1010;color:#fff;padding:10px 14px;border-radius:8px;font:13px/1.4 monospace;z-index:99;white-space:pre-wrap';
+      document.body.appendChild(b);
+    }
+    b.textContent = msg;
+  }
+  window.addEventListener('error', function (e) {
+    show('Fehler: ' + e.message + (e.lineno ? ' (Zeile ' + e.lineno + ')' : ''));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    show('Fehler: ' + e.reason);
+  });
+  setTimeout(function () {
+    if (!window.__gameReady) {
+      show('Spiel konnte nicht starten – three.js vom CDN nicht geladen? (Internetverbindung / Werbeblocker prüfen, Seite mit Strg+F5 neu laden)');
+    }
+  }, 6000);
+})();
+</script>
+
 <script type="importmap">
 { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
 </script>
@@ -46,7 +75,7 @@ const JUMP_DUR = 0.45;        // Sprungdauer in Sekunden
 const JUMP_HEIGHT = 24;       // Sprunghöhe
 const SHALLOW_W = 30;         // halbe Breite der Untiefe
 const WATER_SPEED_MULT = 0.5; // Tempo-Malus im Wasser (–50 %)
-const FOG_REVEAL = 100;       // runder Sichtbereich
+const FOG_REVEAL = 200;       // runder Sichtbereich (um 100 % vergrößert)
 const FOG_RES = 256;          // Fog-Texturauflösung pro Karte
 const FADE_DUR = 1.0;         // Einblend-Dauer neuer Karten (Sekunden)
 
@@ -198,6 +227,23 @@ function genMap(mi, mj) {
   }
 
   buildWorld(m);
+
+  // "Standable"-Maske: Zellen, auf denen die Figur (Radius 7 > Zellgröße 5)
+  // wirklich stehen kann. Die Wegfindung plant NUR darüber – sonst endet sie
+  // in Lücken, in die die Figur nicht passt, und bleibt stecken.
+  const stand = new Uint8Array(GRID * GRID);
+  for (let gy = 0; gy < GRID; gy++) for (let gx = 0; gx < GRID; gx++) {
+    const i = gy * GRID + gx;
+    if (walk[i] !== 1) continue;
+    let ok = true;
+    for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = gx + dx, ny = gy + dy;
+      if (nx < 0 || nx >= GRID || ny < 0 || ny >= GRID || walk[ny * GRID + nx] !== 1) { ok = false; break; }
+    }
+    stand[i] = ok ? 1 : 0;
+  }
+  m.stand = stand;
+
   buildFog(m);
   maps.set(k, m);
   mapCount++;
@@ -553,10 +599,11 @@ function jumpClear(x0, z0, dirx, dirz, dist) {
 }
 
 // ================= Wegfindung (A* pro Karte, mehrstufig über Kartengrenzen) =================
-function nearestWalkLocal(m, gx, gy) {
+// Sucht die nächstgelegene Zelle, auf der die Figur stehen kann (Standable-Gitter)
+function nearestCell(m, grid, gx, gy) {
   gx = clampI(gx, 0, GRID - 1);
   gy = clampI(gy, 0, GRID - 1);
-  if (m.walk[gy * GRID + gx] === 1) return [gx, gy];
+  if (grid[gy * GRID + gx] === 1) return [gx, gy];
   const seen = new Uint8Array(GRID * GRID);
   const q = [gy * GRID + gx];
   seen[gy * GRID + gx] = 1;
@@ -568,7 +615,7 @@ function nearestWalkLocal(m, gx, gy) {
       const ni = ny * GRID + nx;
       if (seen[ni]) continue;
       seen[ni] = 1;
-      if (m.walk[ni]) return [nx, ny];
+      if (grid[ni]) return [nx, ny];
       q.push(ni);
     }
   }
@@ -605,8 +652,8 @@ function astarMap(m, x0w, z0w, x1w, z1w) {
 
   let [sx, sy] = [clampI(Math.floor((x0 + HALF) / CELL), 0, GRID - 1), clampI(Math.floor((z0 + HALF) / CELL), 0, GRID - 1)];
   let [tx, ty] = [clampI(Math.floor((x1 + HALF) / CELL), 0, GRID - 1), clampI(Math.floor((z1 + HALF) / CELL), 0, GRID - 1)];
-  [sx, sy] = nearestWalkLocal(m, sx, sy);
-  [tx, ty] = nearestWalkLocal(m, tx, ty);
+  [sx, sy] = nearestCell(m, m.stand, sx, sy);
+  [tx, ty] = nearestCell(m, m.stand, tx, ty);
 
   const N = GRID * GRID;
   const g = new Float32Array(N).fill(1e9);
@@ -650,7 +697,7 @@ function astarMap(m, x0w, z0w, x1w, z1w) {
   };
 
   const DIRS = [[1,0,1],[-1,0,1],[0,1,1],[0,-1,1],[1,1,1.414],[1,-1,1.414],[-1,1,1.414],[-1,-1,1.414]];
-  const walkA = m.walk, shallowA = m.shallow;
+  const standA = m.stand, shallowA = m.shallow;
 
   g[start] = 0;
   f[start] = heur(sx, sy);
@@ -666,8 +713,8 @@ function astarMap(m, x0w, z0w, x1w, z1w) {
       const nx = cx + dx, ny = cy + dy;
       if (nx < 0 || nx >= GRID || ny < 0 || ny >= GRID) continue;
       const ni = ny * GRID + nx;
-      if (walkA[ni] !== 1) continue;
-      if (dx && dy && (walkA[cy * GRID + (cx + dx)] !== 1 || walkA[(cy + dy) * GRID + cx] !== 1)) continue;
+      if (standA[ni] !== 1) continue;
+      if (dx && dy && (standA[cy * GRID + (cx + dx)] !== 1 || standA[(cy + dy) * GRID + cx] !== 1)) continue;
       if (closed[ni]) continue;
       // Untiefe nur nehmen, wenn es keinen sinnvollen Umweg gibt
       const ng = g[cur] + cost * CELL * (shallowA[ni] ? 3 : 1);
@@ -689,8 +736,10 @@ function astarMap(m, x0w, z0w, x1w, z1w) {
     const gx = i % GRID, gy = (i - gx) / GRID;
     return new THREE.Vector3(gx * CELL - HALF + CELL / 2 + ox, 0, gy * CELL - HALF + CELL / 2 + oz);
   });
-  pts[0].set(x0w, 0, z0w);
-  if (m.walk[ty * GRID + tx] === 1) pts[pts.length - 1].set(x1w, 0, z1w);
+  // Exakte Startposition nur als ersten Wegpunkt, wenn die Figur dort auch
+  // stehen kann (sonst läuft sie zuerst zum nächstgelegenen Standpunkt)
+  if (canStand(x0w, z0w)) pts[0].set(x0w, 0, z0w);
+  if (m.stand[ty * GRID + tx] === 1) pts[pts.length - 1].set(x1w, 0, z1w);
   return smooth(pts);
 }
 
@@ -794,7 +843,7 @@ genMap(0, 0);
 maps.get('0,0').fadeT = 0; // erste Karte blendet ebenfalls in 1 s ein
 {
   const m0 = maps.get('0,0');
-  const [gx, gy] = nearestWalkLocal(m0, Math.floor((0 + HALF) / CELL), Math.floor((340 + HALF) / CELL));
+  const [gx, gy] = nearestCell(m0, m0.stand, Math.floor((0 + HALF) / CELL), Math.floor((340 + HALF) / CELL));
   player.position.set(gx * CELL - HALF + CELL / 2, 0, gy * CELL - HALF + CELL / 2);
   camera.position.set(player.position.x, 330, player.position.z + 130);
   camera.lookAt(player.position.x, 0, player.position.z);
@@ -856,9 +905,20 @@ function update(dt) {
       const movedDist = Math.hypot(player.position.x - beforeX, player.position.z - beforeZ);
       if (movedDist < step * 0.25) {
         stuckT += dt;
-        if (stuckT > 0.35) { stuckT = 0; planPath(); }
+        if (stuckT > 0.35) {
+          stuckT = 0;
+          stuckCount++;
+          if (stuckCount >= 3 && path.length > 1) {
+            // Notausweg: hoffnungslosen Wegpunkt überspringen
+            path.shift();
+            stuckCount = 0;
+          } else {
+            planPath(); // neu planen ab aktueller Position
+          }
+        }
       } else {
         stuckT = 0;
+        stuckCount = 0;
       }
     }
     // Etappe beendet -> nächste Etappe (z. B. über die Kartengrenze) oder Ziel erreicht
@@ -922,12 +982,14 @@ function update(dt) {
   ensureNeighbors();    // neue Karte laden, sobald der Sichtbereich sie berührt
 }
 let stuckT = 0;
+let stuckCount = 0;
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   update(dt);
   renderer.render(scene, camera);
 });
+globalThis.__gameReady = true; // Signal an die Fehleranzeige: Spiel läuft
 </script>
 </body>
 </html>
